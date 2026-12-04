@@ -1,0 +1,44 @@
+{
+  "catalogEntries": 15008,
+  "included": 13310,
+  "counts": {
+    "npm": 8005,
+    "git": 5305
+  },
+  "skips": {
+    "duplicate package name": 559,
+    "release tarball is not supported by the official index": 1039,
+    "repository has no readable package.json": 32,
+    "no default branch commit": 67,
+    "not hosted on GitHub and not on npm": 1
+  },
+  "discovery": {
+    "githubRepositories": 187,
+    "candidates": 454,
+    "fromGithub": 16,
+    "fromSupplement": 407,
+    "exactDatesRecovered": 107,
+    "failedRegistryLookups": 0
+  },
+  "catalogUpdated": "2026-12-03",
+  "npmLookups": {
+    "ok": 518,
+    "unusable": 2,
+    "http 429": 715,
+    "snapshot ok": 711,
+    "snapshot http 403": 2,
+    "snapshot network": 2,
+    "time budget reached": true
+  },
+  "yearlyLookups": {
+    "ok": 104,
+    "time budget reached": true
+  },
+  "weeklyLookups": {
+    "ok": 114,
+    "time budget reached": true
+  },
+  "weeklyEntries": 6370,
+  "growthEntries": 6178,
+  "recentEntries": 1725
+}
