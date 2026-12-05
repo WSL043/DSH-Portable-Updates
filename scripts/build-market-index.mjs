@@ -68,16 +68,33 @@ function activityLabels(now, publishedAt, weeklyDownloads) {
   return labels
 }
 
-function localized(value) {
-  if (typeof value === 'string') return value.trim() === '' ? undefined : value.trim()
+const MAX_DESCRIPTION_LENGTH = 140
+
+function clampText(text, maxLength) {
+  const normalized = String(text ?? '').replace(/\s+/gu, ' ').trim()
+  if (!normalized) return ''
+  if (!maxLength || normalized.length <= maxLength) return normalized
+  return `${normalized.slice(0, maxLength - 1).trimEnd()}…`
+}
+
+function localized(value, maxLength = 0) {
+  if (typeof value === 'string') {
+    const trimmed = clampText(value, maxLength)
+    return trimmed === '' ? undefined : trimmed
+  }
   if (value !== null && typeof value === 'object') {
     const result = {}
     for (const [key, text] of Object.entries(value)) {
-      if (typeof text === 'string' && text.trim() !== '' && LOCALE.test(key)) result[key] = text
+      if (typeof text === 'string' && LOCALE.test(key)) {
+        const trimmed = clampText(text, maxLength)
+        if (trimmed !== '') result[key] = trimmed
+      }
     }
+    const values = Object.values(result)
+    if (values.length === 0) return undefined
+    if (new Set(values).size === 1) return values[0]
     if (result.en !== undefined) return result
-    const any = Object.values(result)[0]
-    if (any !== undefined) return { en: any, ...result }
+    return { en: values[0], ...result }
   }
   return undefined
 }
@@ -196,7 +213,7 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
     if (seen.has(name)) { skip('duplicate package name'); continue }
     seen.add(name)
     const added = Math.floor(Date.parse(plugin.added) / 1000)
-    const description = localized(plugin.description)
+    const description = localized(plugin.description, MAX_DESCRIPTION_LENGTH)
     const repository = target && { url: `https://github.com/${target.owner}/${target.repo}`, ...(target.path === null ? {} : { directory: target.path }) }
     const prior = previous.get(name)
     const weeklyDownloads = kind === 'npm' ? weekly[name] ?? prior?.metadata?.sortKeys?.npm_weekly_downloads : undefined
@@ -214,7 +231,9 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
       ...(repository === null ? {} : { repository }),
       metadata: {
         ...(plugin.category && categories[plugin.category] ? { category: plugin.category } : {}),
-        keywords: Array.isArray(plugin.capabilities) ? plugin.capabilities.filter(item => typeof item === 'string') : [],
+        ...(Array.isArray(plugin.capabilities) && plugin.capabilities.some(item => typeof item === 'string')
+          ? { keywords: plugin.capabilities.filter(item => typeof item === 'string') }
+          : {}),
         ...(labels.length ? { labels } : {}),
         sortKeys: {
           stars: plugin.stars ?? 0,
