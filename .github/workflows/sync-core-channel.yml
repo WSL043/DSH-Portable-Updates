@@ -316,15 +316,20 @@ jobs:
           if node -e "process.exit(require('./upstream.lock.json').dsh.buildDependencies ? 0 : 1)"; then
             node scripts/prepare-reviewed-source-dependencies.mjs --source upstream --lock upstream.lock.json --output source-dependency-receipt.json
           fi
+      - uses: actions/checkout@v7
+        with:
+          path: update-channel
       - name: Build and pack the locked official preview source
         run: |
           test "$(git -C upstream rev-parse HEAD)" = '${{ steps.preview.outputs.commit }}'
           npm install --global '${{ steps.preview.outputs.packageManager }}'
           pnpm --dir upstream install --frozen-lockfile
           pnpm --dir upstream run build:official
+          node update-channel/scripts/hydrate-official-native-bins.mjs --source upstream --output native-bin-hydration-receipt.json
           pnpm --dir upstream run release:pack --family dsh --out dist/npm --concurrency 8
           pnpm --dir upstream run release:pack --family vendor --out dist/npm-vendor --concurrency 8
           if test -f source-dependency-receipt.json; then cp source-dependency-receipt.json upstream/dist/; fi
+          if test -f native-bin-hydration-receipt.json; then cp native-bin-hydration-receipt.json upstream/dist/; fi
           case "${{ steps.preview.outputs.landlockCount }}" in
             0) mkdir -p upstream/dist/npm-landlock ;;
             1)
@@ -336,9 +341,6 @@ jobs:
           test "$(find upstream/dist/npm -maxdepth 1 -name '*.tgz' | wc -l)" -eq "${{ steps.preview.outputs.dshCount }}"
           test "$(find upstream/dist/npm-vendor -maxdepth 1 -name '*.tgz' | wc -l)" -eq "${{ steps.preview.outputs.vendorCount }}"
           test "$(find upstream/dist/npm-landlock -maxdepth 1 -name '*.tgz' | wc -l)" -eq "${{ steps.preview.outputs.landlockCount }}"
-      - uses: actions/checkout@v7
-        with:
-          path: update-channel
       - uses: actions/download-artifact@v8
         id: baseline-pnpm
         if: steps.preview.outputs.pnpmSourceCommit != ''
@@ -370,6 +372,7 @@ jobs:
           name: reviewed-runtime-build-evidence
           path: |
             source-dependency-receipt.json
+            native-bin-hydration-receipt.json
             upstream/dist/pnpm/report.json
           if-no-files-found: warn
       - name: Prepare adapter preflight against the published Portable baseline
@@ -495,9 +498,13 @@ jobs:
             --output preview-app `
             --lock-file '${{ needs.resolve.outputs.lock_file }}'
           if ($LASTEXITCODE -ne 0) { throw "Windows preview runtime staging failed with exit code $LASTEXITCODE" }
+          & node update-channel/scripts/hydrate-official-native-bins.mjs --verify-staged preview-app --platform windows
+          if ($LASTEXITCODE -ne 0) { throw "Windows staged native helper verification failed with exit code $LASTEXITCODE" }
       - name: Stage the exact verified preview runtime (Unix)
         if: matrix.platform != 'windows'
-        run: node scripts/stage-preview-runtime.mjs --packed-root preview-packed --output preview-app --lock-file '${{ needs.resolve.outputs.lock_file }}'
+        run: |
+          node scripts/stage-preview-runtime.mjs --packed-root preview-packed --output preview-app --lock-file '${{ needs.resolve.outputs.lock_file }}'
+          node update-channel/scripts/hydrate-official-native-bins.mjs --verify-staged preview-app --platform '${{ matrix.platform }}'
       - uses: dtolnay/rust-toolchain@1.88.0
         if: matrix.platform == 'linux'
         with:
