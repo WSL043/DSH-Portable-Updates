@@ -235,7 +235,9 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
     const weeklyDownloads = kind === 'npm' ? weekly[name] ?? prior?.metadata?.sortKeys?.npm_weekly_downloads : undefined
     const exactDate = kind === 'npm' ? publicationTimes.get(name + '@' + version) : undefined
     const publishedAt = exactDate <= now ? exactDate : undefined
-    const growth = kind === 'npm' ? weekly.recentGrowth?.[name] : undefined
+    const growth = kind === 'npm'
+      ? (weekly[name] !== undefined ? weekly.recentGrowth?.[name] : prior?.metadata?.sortKeys?.recent_growth)
+      : undefined
     const labels = activityLabels(now, publishedAt, weeklyDownloads)
     const previousSortKeys = prior?.metadata?.sortKeys
     plugins.push({
@@ -599,9 +601,10 @@ async function main(argv) {
       }
       return { npmLatest, publicationTimes, discovery }
     })
+  const statsPhaseBudgetMs = Math.max(60_000, Math.floor(LOOKUP_BUDGET_MS / 2))
   const downloadStats = (async () => {
-    const yearlyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget)
-    const weeklyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget, 'week')
+    const yearlyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, AbortSignal.timeout(statsPhaseBudgetMs))
+    const weeklyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, AbortSignal.timeout(statsPhaseBudgetMs), 'week')
     return [yearlyTotals, weeklyTotals]
   })()
   const [{ npmLatest, publicationTimes, discovery }, [yearly, weekly]] = await Promise.all([

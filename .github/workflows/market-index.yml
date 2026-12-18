@@ -61,15 +61,23 @@ jobs:
           if (parsed.plugins.length !== index.plugins.length) throw new Error('the official parser dropped entries')
           console.log('Official parser accepts ' + parsed.plugins.length + ' plugins')
           if (process.argv.includes('--cdn')) {
-            async function waitForBytes(label, endpoint, timeout) {
+            async function purgeCdn() {
+              const purge = await fetch(url.replace('cdn.jsdelivr.net', 'purge.jsdelivr.net'), { signal: AbortSignal.timeout(15000) })
+              if (!purge.ok) throw new Error(`CDN purge returned HTTP ${purge.status}`)
+              await purge.json()
+            }
+            async function waitForBytes(label, endpoint, timeout, onStale = null) {
               const deadline = Date.now() + timeout
               let reason
+              let polls = 0
               while (Date.now() < deadline) {
                 try {
                   const response = await fetch(endpoint, { redirect: 'error', signal: AbortSignal.timeout(15000) })
                   if (response.ok) {
                     if (Buffer.from(await response.arrayBuffer()).equals(bytes)) return
                     reason = 'previous index bytes'
+                    polls += 1
+                    if (onStale && polls % 4 === 0) await onStale().catch(() => {})
                   } else {
                     reason = `HTTP ${response.status}`
                     await response.body?.cancel()
@@ -84,10 +92,8 @@ jobs:
 
             const origin = 'https://raw.githubusercontent.com/WSL043/DSH-Portable-Updates/market-index/awesome-index.json'
             await waitForBytes('GitHub raw', origin, 330_000)
-            const purge = await fetch(url.replace('cdn.jsdelivr.net', 'purge.jsdelivr.net'), { signal: AbortSignal.timeout(15000) })
-            if (!purge.ok) throw new Error(`CDN purge returned HTTP ${purge.status}`)
-            await purge.json()
-            await waitForBytes('CDN', url, 300_000)
+            await purgeCdn()
+            await waitForBytes('CDN', url, 300_000, purgeCdn)
             console.log('CDN serves the exact validated index')
           }
           NODE
