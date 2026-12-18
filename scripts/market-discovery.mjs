@@ -1,4 +1,6 @@
 // Discover new installable npm plugins from GitHub and the supplementary market.
+import { classifyCatalogEntry, cleanDescriptionText } from './market-filter.mjs'
+
 const GITHUB_SEARCH = 'https://api.github.com/search/repositories'
 const NPM = 'https://registry.npmjs.org'
 const OPEN_INDEX = 'https://dshopen.org/index.json'
@@ -74,15 +76,30 @@ export function readDiscoveredRelease(name, packument, repo, now) {
   if (typeof dist?.tarball !== 'string' || !dist.tarball.startsWith(NPM + '/') ||
       typeof dist.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(dist.integrity)) return null
   const repository = npmRepository(manifest)
-  if (repo && (!repository || repository.directory || repository.url.toLowerCase() !== repo.url.toLowerCase())) return null
+  if (!repository) return null
+  if (repo && (repository.directory || repository.url.toLowerCase() !== repo.url.toLowerCase())) return null
   const publishedAt = readPublication(packument, version, now)
   if (publishedAt === undefined) return null
   const author = typeof manifest.author === 'string' ? manifest.author : manifest.author?.name
-  const owner = repository?.url.split('/')[3] ?? author
+  const repoParts = repository.url.split('/')
+  const repoOwner = repoParts[3] ?? ''
+  const repoSlug = repoParts[3] && repoParts[4] ? `${repoParts[3]}/${repoParts[4]}` : ''
+  const owner = repoOwner || author
+  const description = typeof manifest.description === 'string' ? cleanDescriptionText(manifest.description) : undefined
+  if (classifyCatalogEntry({
+    name,
+    title: name,
+    description,
+    author: owner,
+    repoOwner,
+    repoSlug,
+    kind: 'npm',
+  }) !== null) return null
   const range = manifest.engines?.dsh
   return {
-    plugin: { name, npm: name, version, description: manifest.description, owner,
-      ...(repository && { url: repository.directory ? repository.url + '/tree/HEAD/' + repository.directory : repository.url }),
+    plugin: { name, npm: name, version, ...(description ? { description } : {}), owner,
+      url: repository.directory ? repository.url + '/tree/HEAD/' + repository.directory : repository.url,
+      ...(!repo ? { verifyRepo: true } : {}),
       ...(Number.isSafeInteger(repo?.stars) && repo.stars >= 0 && { stars: repo.stars }) },
     release: { version, ...(typeof range === 'string' && range.trim() !== '' && { engines: range }), icon: manifest.icon },
     publishedAt,

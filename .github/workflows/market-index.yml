@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '23 5 * * *'
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: 'Permit >=15% catalog shrink after intentional spam/pollution filter updates'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -86,20 +91,23 @@ jobs:
             console.log('CDN serves the exact validated index')
           }
           NODE
-          for version in 0.2.1-rc.5 0.2.2-alpha.3 0.2.2-rc.1 0.2.2-rc.5; do
+          for version in 0.2.1-rc.5 0.2.2-alpha.3 0.2.2-rc.1 0.2.2-rc.5 0.3.0-rc.3; do
             echo "Validating with official DSH $version"
             npm install --prefix "$version" --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh-plugin-market-index@$version" >/dev/null
             cp validate.mjs "$version/"
             node "$version/validate.mjs" "$GITHUB_WORKSPACE/awesome-index.json"
           done
       - name: Refuse a shrunken catalog
+        env:
+          ALLOW_SHRINK: ${{ inputs.allow_shrink || 'false' }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs'
           const next = JSON.parse(readFileSync('awesome-index.json', 'utf8')).plugins.length
           const previous = JSON.parse(readFileSync('previous-index.json', 'utf8')).plugins.length
-          if (next < previous * 0.85) throw new Error('The index shrank from ' + previous + ' to ' + next + ' plugins')
+          const minRatio = process.env.ALLOW_SHRINK === 'true' ? 0.5 : 0.85
+          if (next < previous * minRatio) throw new Error('The index shrank from ' + previous + ' to ' + next + ' plugins')
           console.log('Previous ' + previous + ', new ' + next)
           NODE
       - name: Publish
@@ -117,4 +125,4 @@ jobs:
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" market-index
       - name: Refresh and verify the public CDN index
         timeout-minutes: 9
-        run: node "$RUNNER_TEMP/validate/0.2.2-rc.5/validate.mjs" "$GITHUB_WORKSPACE/awesome-index.json" --cdn
+        run: node "$RUNNER_TEMP/validate/0.3.0-rc.3/validate.mjs" "$GITHUB_WORKSPACE/awesome-index.json" --cdn

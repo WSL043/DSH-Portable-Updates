@@ -14,6 +14,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { discoverGithub, discoverSupplement, isDshBundle, verifyDiscoveries } from './market-discovery.mjs'
+import { classifyCatalogEntry, cleanDescriptionText, sanitizeCatalogMetrics } from './market-filter.mjs'
 
 const CATALOG_URL = 'https://awesome-dsh-plugin.com/plugins.json'
 const PUBLICATION_INDEX_URL = 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json'
@@ -26,7 +27,7 @@ const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+
 const GITHUB_TREE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/tree\/[^/]+\/((?:[A-Za-z0-9_.@+-]+\/)*[A-Za-z0-9_.@+-]+)\/?$/u
 const TARBALL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/download\/([^/]+)\/[^/]+\.(?:tgz|tar\.gz)$/iu
 const BATCH = 80
-const LOOKUP_BUDGET_MS = 5 * 60_000
+const LOOKUP_BUDGET_MS = 10 * 60_000
 const requestSignal = (ms, budget) => budget ? AbortSignal.any([budget, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
 const ACTIVITY_LABELS = {
   'recent-update': { title: { en: 'Updated recently', zh: '最近更新', ja: '最近更新' } },
@@ -71,7 +72,7 @@ function activityLabels(now, publishedAt, weeklyDownloads) {
 const MAX_DESCRIPTION_LENGTH = 140
 
 function clampText(text, maxLength) {
-  const normalized = String(text ?? '').replace(/\s+/gu, ' ').trim()
+  const normalized = cleanDescriptionText(text).replace(/\s+/gu, ' ').trim()
   if (!normalized) return ''
   if (!maxLength || normalized.length <= maxLength) return normalized
   return `${normalized.slice(0, maxLength - 1).trimEnd()}…`
@@ -211,6 +212,21 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
       icon = manifestIcon(manifest.icon, target, info.head)
     }
     if (seen.has(name)) { skip('duplicate package name'); continue }
+    const checkedRepo = kind === 'npm' && target !== null && target.tarball === null ? resolved[targetKey(target)] : undefined
+    const filterReason = classifyCatalogEntry({
+      name,
+      title: displayTitle(plugin.name) || name,
+      description: plugin.description,
+      author: plugin.owner ?? '',
+      repoOwner: target?.owner ?? '',
+      repoSlug: target ? `${target.owner}/${target.repo}` : '',
+      kind,
+      deprecated: plugin.deprecated,
+      capabilityRedLines: plugin.capabilityRedLines,
+      repoDead: checkedRepo !== undefined && typeof checkedRepo.head !== 'string',
+      repoArchived: checkedRepo?.archived === true || (kind === 'git' && resolved[targetKey(target)]?.archived === true),
+    })
+    if (filterReason !== null) { skip(filterReason); continue }
     seen.add(name)
     const added = Math.floor(Date.parse(plugin.added) / 1000)
     const description = localized(plugin.description, MAX_DESCRIPTION_LENGTH)
@@ -254,6 +270,8 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
     counts[kind] += 1
   }
 
+  const sanitized = sanitizeCatalogMetrics(plugins)
+
   return {
     index: {
       format: 1,
@@ -271,10 +289,10 @@ export function buildIndex(catalog, resolved = {}, now = Math.floor(Date.now() /
           yearly: { title: { en: 'Downloads (1 year)', zh: '年下载量（近 365 天）' }, order: 'desc' },
         },
       },
-      // The default order is the catalog order of the loop above: most downloaded first, nobody pinned.
+      // The default order is the sanitized download order: verified popularity first, nobody pinned.
       plugins,
     },
-    report: { catalogEntries: (catalog.plugins ?? []).length, included: plugins.length, counts, skips },
+    report: { catalogEntries: (catalog.plugins ?? []).length, included: plugins.length, counts, skips, sanitized },
   }
 }
 
@@ -285,7 +303,7 @@ export function buildQuery(targets) {
   const fields = targets.map((target, index) => {
     const ref = target.ref ?? 'HEAD'
     const manifest = `${ref}:${target.path === null ? '' : `${target.path}/`}package.json`
-    return `${aliasFor(index)}: repository(owner: ${JSON.stringify(target.owner)}, name: ${JSON.stringify(target.repo)}) { commit: object(expression: ${JSON.stringify(ref)}) { oid } manifest: object(expression: ${JSON.stringify(manifest)}) { ... on Blob { text } } }`
+    return `${aliasFor(index)}: repository(owner: ${JSON.stringify(target.owner)}, name: ${JSON.stringify(target.repo)}) { isArchived commit: object(expression: ${JSON.stringify(ref)}) { oid } manifest: object(expression: ${JSON.stringify(manifest)}) { ... on Blob { text } } }`
   })
   return `query { ${fields.join(' ')} }`
 }
@@ -294,13 +312,14 @@ export function readResolved(target, node) {
   if (node === null || node === undefined) return {}
   const manifest = node.manifest?.text === undefined ? undefined : readManifest(node.manifest.text)
   const oid = node.commit?.oid
-  return target.ref === null ? { head: oid, headManifest: manifest } : { tag: { oid, manifest } }
+  const archived = node.isArchived === true ? { archived: true } : {}
+  return target.ref === null ? { head: oid, headManifest: manifest, ...archived } : { tag: { oid, manifest }, ...archived }
 }
 
 export async function resolveGithub(catalog, token, fetcher = fetch, pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
   const wanted = new Map()
   for (const plugin of catalog.plugins ?? []) {
-    if (plugin.npm) continue
+    if (plugin.npm && !plugin.verifyRepo && (plugin.stars ?? 0) < 500) continue
     const target = githubTarget(plugin)
     if (target === null || target.tarball !== null) continue
     wanted.set(targetKey(target), target)
@@ -550,12 +569,28 @@ async function main(argv) {
   console.log('Resolving pinned Git sources and GitHub discovery candidates')
   const resolved = token ? await resolveGithub({ ...catalog, plugins: [...catalog.plugins, ...github] }, token) : {}
   const candidates = discoveryCandidates(catalog, resolved, github, supplementary)
-  const statsCatalog = { ...catalog, plugins: [...catalog.plugins, ...[...candidates.keys()].map(npm => ({ npm }))] }
+  const preFilteredNpmPlugins = catalog.plugins.filter(plugin => {
+    if (!plugin.npm) return false
+    const target = githubTarget(plugin)
+    return classifyCatalogEntry({
+      name: plugin.npm,
+      title: displayTitle(plugin.name) || plugin.npm,
+      description: plugin.description,
+      author: plugin.owner ?? '',
+      repoOwner: target?.owner ?? '',
+      repoSlug: target ? `${target.owner}/${target.repo}` : '',
+      kind: 'npm',
+      deprecated: plugin.deprecated,
+      capabilityRedLines: plugin.capabilityRedLines,
+    }) === null
+  })
+  const npmLookupCatalog = { ...catalog, plugins: preFilteredNpmPlugins }
+  const statsCatalog = { ...catalog, plugins: [...preFilteredNpmPlugins, ...[...candidates.keys()].map(npm => ({ npm }))] }
   console.log('Refreshing npm releases and download statistics')
   const budget = AbortSignal.timeout(LOOKUP_BUDGET_MS)
-  const registry = Promise.all([resolveNpm(catalog, fetch, 8, wait, budget), resolvePublicationTimes()])
+  const registry = Promise.all([resolveNpm(npmLookupCatalog, fetch, 8, wait, budget), resolvePublicationTimes()])
     .then(async ([npmLatest, publicationTimes]) => {
-      const missingDates = missingPublicationTimes(catalog, npmLatest, publicationTimes, previous)
+      const missingDates = missingPublicationTimes(npmLookupCatalog, npmLatest, publicationTimes, previous)
       const discovery = await verifyDiscoveries(candidates, missingDates)
       for (const [key, date] of discovery.dates) publicationTimes.set(key, date)
       for (const [name, entry] of discovery.additions) {
@@ -564,12 +599,20 @@ async function main(argv) {
       }
       return { npmLatest, publicationTimes, discovery }
     })
-  const [{ npmLatest, publicationTimes, discovery }, yearly, weekly] = await Promise.all([
+  const downloadStats = (async () => {
+    const yearlyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget)
+    const weeklyTotals = await resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget, 'week')
+    return [yearlyTotals, weeklyTotals]
+  })()
+  const [{ npmLatest, publicationTimes, discovery }, [yearly, weekly]] = await Promise.all([
     registry,
-    resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget),
-    resolveDownloadTotals(statsCatalog, fetch, Date.now(), wait, budget, 'week'),
+    downloadStats,
   ])
   const extra = [...candidates.keys()].flatMap(name => discovery.additions.has(name) ? [discovery.additions.get(name).plugin] : [])
+  if (token && extra.some(plugin => plugin.verifyRepo)) {
+    const extraResolved = await resolveGithub({ plugins: extra.filter(plugin => plugin.verifyRepo) }, token)
+    Object.assign(resolved, extraResolved)
+  }
   const merged = { ...catalog, plugins: [...catalog.plugins, ...extra] }
   const { index, report } = buildIndex(merged, resolved, undefined, npmLatest, yearly, previous, weekly, publicationTimes)
   const fromGithub = [...discovery.additions.keys()].filter(name => candidates.get(name).repo).length

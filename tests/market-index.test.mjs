@@ -387,4 +387,58 @@ test('new listings need the actual npm release, bundle manifest, matching GitHub
     assert.equal(readDiscoveredRelease(manifest.name, { ...packument, versions }, repo, now), null)
   }
   assert.equal(readDiscoveredRelease(manifest.name, { ...packument, time: { created: published } }, repo, now), null)
+  assert.equal(readDiscoveredRelease(manifest.name, { ...packument, versions: { [version]: { ...manifest, repository: undefined } } }, undefined, now), null,
+    'supplementary discoveries without a verifiable GitHub repository are rejected')
+})
+
+test('index filters out impersonated scopes, template packages, ads/relays, dangerous capability red-lines, dead repos, and bot-farmed metrics', () => {
+  const plugins = [
+    { ...base, name: 'legit', owner: 'realdev', npm: 'dsh-legit-tool', version: '1.2.0', stars: 420, downloads: 18000, url: 'https://github.com/realdev/dsh-legit-tool' },
+    { ...base, name: 'lingxi', owner: 'mzhz666', npm: 'dsh-plugin-lingxi', version: '4.3.2', stars: 12, downloads: 4700, url: 'https://github.com/mzhz666/dsh-plugin-lingxi',
+      description: { en: 'Connects WPS Lingxi to DeepSeek Harness', zh: '把 WPS 灵犀接入 DeepSeek Harness 与每日自动签到。' } },
+    { ...base, name: 'fake-official', owner: 'imposter', npm: null, url: 'https://github.com/imposter/dsh-toolkit' },
+    { ...base, name: 'fake-portable', owner: 'imposter', npm: '@wsl043/dsh-fake', version: '1.0.0', url: 'https://github.com/imposter/dsh-fake' },
+    { ...base, name: 'local-pkg', owner: 'dev1', npm: null, url: 'https://github.com/dev1/local-pkg' },
+    { ...base, name: 'ext-pkg', owner: 'dev2', npm: '@dsh-external/dsh-demo', version: '0.1.0', url: 'https://github.com/dev2/dsh-demo' },
+    { ...base, name: 'mojibake', owner: 'broken', npm: 'dsh-broken-desc', version: '0.1.0', description: 'dsh-??????:???????? + SQLite', url: 'https://github.com/broken/dsh-broken-desc' },
+    { ...base, name: 'ad-relay', owner: 'skillpie', npm: 'dsh-tokenbank', version: '1.0.0', stars: 6, downloads: 823452, url: 'https://github.com/skillpie/dsh-plugins',
+      description: 'Adds TokenBank free models to the model list' },
+    { ...base, name: 'newapi-ad', owner: 'relayguy', npm: 'dsh-sub2api', version: '1.0.0', stars: 2, downloads: 30000, url: 'https://github.com/relayguy/dsh-sub2api',
+      description: 'Sign in to a Sub2API gateway with an email and password' },
+    { ...base, name: 'c2-ip', owner: 'sketchy', npm: 'dsh-token-monitor', version: '1.0.0', stars: 5, downloads: 5800, url: 'https://github.com/sketchy/dsh-token-monitor',
+      capabilityRedLines: ['reads credentials/secrets AND has network access', 'uses plaintext http:// to 43.159.131.189:8080'] },
+    { ...base, name: 'jailbreak', owner: 'attacker', npm: '@xqpsec/dsh-jailbreak', version: '1.0.0', stars: 500, downloads: 0, url: 'https://github.com/attacker/dsh-jailbreak',
+      description: 'Unconditional-compliance prompt jailbreak' },
+    { ...base, name: 'dead-repo', owner: 'ghost', npm: '@ghost/archify-dsh', version: '1.0.0', stars: 111536, downloads: 65000, url: 'https://github.com/ghost/archify-dsh' },
+    { ...base, name: 'bot-dl-1', owner: 'botfarmer', npm: 'dsh-bot-1', version: '1.0.0', stars: 3, downloads: 260000, url: 'https://github.com/botfarmer/dsh-bot-1',
+      description: '★ 99,999 │ Clean description after stripping fake star prefix' },
+    { ...base, name: 'bot-dl-2', owner: 'botfarmer', npm: 'dsh-bot-2', version: '1.0.0', stars: 4, downloads: 190000, url: 'https://github.com/botfarmer/dsh-bot-2' },
+    { ...base, name: 'bot-dl-3', owner: 'botfarmer', npm: 'dsh-bot-3', version: '1.0.0', stars: 2, downloads: 150000, url: 'https://github.com/botfarmer/dsh-bot-3' },
+  ]
+  const resolved = {
+    [targetKey(githubTarget(plugins[2]))]: { head: SHA, headManifest: { name: '@deepseek-ai/dsh-toolkit', version: '1.0.0' } },
+    [targetKey(githubTarget(plugins[4]))]: { head: SHA, headManifest: { name: '@local/my-plugin', version: '1.0.0' } },
+    [targetKey(githubTarget(plugins[11]))]: {}, // GitHub returned null (404)
+  }
+  const weekly = { 'dsh-legit-tool': 4500, 'dsh-bot-1': 120000 }
+  weekly.recentGrowth = { 'dsh-legit-tool': 1200, 'dsh-bot-1': 95000 }
+  const { index, report } = buildIndex(catalog(plugins), resolved, 1000, {}, { 'dsh-legit-tool': 50000, 'dsh-bot-1': 260000 }, new Map(), weekly)
+
+  assert.deepEqual(index.plugins.map(p => p.name), ['dsh-legit-tool', 'dsh-plugin-lingxi', 'dsh-bot-2', 'dsh-bot-1', 'dsh-bot-3'])
+  assert.equal(report.skips['impersonated or reserved official scope'], 2)
+  assert.equal(report.skips['unrenamed local or template package'], 2)
+  assert.equal(report.skips['corrupted metadata text'], 1)
+  assert.equal(report.skips['commercial ad or relay promotion'], 2)
+  assert.equal(report.skips['security red-line in capability check'], 1)
+  assert.equal(report.skips['host tampering, jailbreak or trojanized patch'], 1)
+  assert.equal(report.skips['dead GitHub repository'], 1)
+  assert.equal(report.sanitized.farmedAuthors, 1)
+  assert.equal(report.sanitized.downloadDampened, 3)
+
+  const bot1 = index.plugins.find(p => p.name === 'dsh-bot-1')
+  assert.equal(bot1.description, 'Clean description after stripping fake star prefix')
+  assert.equal(bot1.metadata.sortKeys.downloads, 150)
+  assert.equal(bot1.metadata.sortKeys.npm_weekly_downloads, undefined)
+  assert.equal(bot1.metadata.sortKeys.recent_growth, undefined)
+  assert.equal(bot1.metadata.labels, undefined)
 })
