@@ -22,6 +22,13 @@ export function adaptRuntimeVerifier(source) {
 
 
 export function adaptCoreUpdateSmoke(source) {
+  const normalized = source.replaceAll('\r\n', '\n')
+  const nativeAuthLoop = "      const authRes = await fetch(authUrl, { redirect: 'manual', headers: cookie ? { cookie } : undefined, signal: AbortSignal.timeout(15000) })"
+  const nativeMarketFetch = "      const response = await fetch(new URL('/dsh-market/installed', status.url), {\n        headers: cookie ? { cookie } : undefined,\n        signal: AbortSignal.timeout(15000),\n      })"
+  if (normalized.split(nativeAuthLoop).length === 2 && normalized.split(nativeMarketFetch).length === 2) {
+    return source
+  }
+
   const oldRequest = "      const response = await fetch(new URL('/dsh-market/installed', status.url), { signal: AbortSignal.timeout(15000) })"
   const newRequest = "      const login = await fetch(status.url, { redirect: 'manual', signal: AbortSignal.timeout(15000) })\n      const setCookie = login.headers.get('set-cookie')\n      const headers = setCookie ? { cookie: setCookie.split(';', 1)[0] } : {}\n      const response = await fetch(new URL('/dsh-market/installed', status.url), { headers, signal: AbortSignal.timeout(15000) })"
   if (source.includes(newRequest)) return source

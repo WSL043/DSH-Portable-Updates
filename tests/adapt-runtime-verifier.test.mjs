@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adaptRuntimeVerifier } from '../scripts/adapt-runtime-verifier.mjs'
+import { adaptCoreUpdateSmoke, adaptRuntimeVerifier } from '../scripts/adapt-runtime-verifier.mjs'
 
 const source = `import {
   hasConversationPermissionLocalization,
@@ -27,4 +27,25 @@ verifyPermissionLocalization(readFileSync(permissionSettingsClientPath, 'utf8'),
 test('unexpected or duplicate verifier seams fail instead of weakening qualification', () => {
   assert.throws(() => adaptRuntimeVerifier(source.replace('conversationClientPath', 'otherPath')), /Unrecognized/)
   assert.throws(() => adaptRuntimeVerifier(source + source), /Unrecognized/)
+})
+
+test('core update smoke adapts legacy unauthenticated fetch and preserves native multi-hop auth', () => {
+  const legacy = "      const response = await fetch(new URL('/dsh-market/installed', status.url), { signal: AbortSignal.timeout(15000) })\n"
+  const adapted = adaptCoreUpdateSmoke(legacy)
+  assert.ok(adapted.includes("const login = await fetch(status.url, { redirect: 'manual'"))
+  assert.equal(adaptCoreUpdateSmoke(adapted), adapted)
+
+  const nativeMultiHop = [
+    "      const authRes = await fetch(authUrl, { redirect: 'manual', headers: cookie ? { cookie } : undefined, signal: AbortSignal.timeout(15000) })",
+    "      const response = await fetch(new URL('/dsh-market/installed', status.url), {",
+    '        headers: cookie ? { cookie } : undefined,',
+    '        signal: AbortSignal.timeout(15000),',
+    '      })',
+  ].join('\n')
+  assert.equal(adaptCoreUpdateSmoke(nativeMultiHop), nativeMultiHop)
+  const nativeCrlf = nativeMultiHop.replaceAll('\n', '\r\n')
+  assert.equal(adaptCoreUpdateSmoke(nativeCrlf), nativeCrlf)
+
+  assert.throws(() => adaptCoreUpdateSmoke(nativeMultiHop.replace('/dsh-market/installed', '/other')), /Unrecognized/)
+  assert.throws(() => adaptCoreUpdateSmoke(nativeMultiHop + '\n' + nativeMultiHop), /Unrecognized/)
 })
