@@ -834,18 +834,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          upload_assets() {
+            local tag="$1"
+            shift
+            for asset in "$@"; do
+              local attempt=1
+              until gh release upload "$tag" --repo WSL043/DSH-Portable-Updates "$asset" --clobber; do
+                if [[ "$attempt" -ge 4 ]]; then
+                  return 1
+                fi
+                sleep $((attempt * 2))
+                attempt=$((attempt + 1))
+              done
+            done
+          }
           for channel in stable candidate; do
             TAG="update-channel-core-$channel"
             gh release view "$TAG" --repo WSL043/DSH-Portable-Updates >/dev/null 2>&1 || \
               gh release create "$TAG" --repo WSL043/DSH-Portable-Updates --target main --prerelease \
                 --title "Verified DeepSeek Harness core $channel channel" \
                 --notes "Legacy-compatible mirror of the single verified DSH core catalog."
-            gh release upload "$TAG" --repo WSL043/DSH-Portable-Updates "publish/$channel"/*.zip --clobber
-            gh release upload "$TAG" --repo WSL043/DSH-Portable-Updates \
-              "publish/$channel"/dsh-core-update-*.json "publish/$channel"/dsh-core-index-*.json \
-              "publish/$channel"/dsh-core-update-*.json.sig "publish/$channel"/dsh-core-index-*.json.sig \
+            upload_assets "$TAG" "publish/$channel"/*.zip
+            for manifest in "publish/$channel"/dsh-core-update-*.json "publish/$channel"/dsh-core-index-*.json; do
+              upload_assets "$TAG" "$manifest" "${manifest}.sig"
+            done
+            upload_assets "$TAG" \
               "publish/$channel"/channel-source.json "publish/$channel"/official-core.lock.json \
-              "publish/$channel"/official-core-*.lock.json "publish/$channel"/qualification-source-*.json --clobber
+              "publish/$channel"/official-core-*.lock.json "publish/$channel"/qualification-source-*.json
           done
       - name: Keep archives and manifests referenced by the supported core catalogs
         env:
