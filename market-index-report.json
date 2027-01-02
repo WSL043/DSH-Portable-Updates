@@ -1,0 +1,55 @@
+{
+  "catalogEntries": 19168,
+  "included": 15955,
+  "counts": {
+    "npm": 10130,
+    "git": 5825
+  },
+  "skips": {
+    "commercial ad or relay promotion": 48,
+    "security red-line in capability check": 16,
+    "host tampering, jailbreak or trojanized patch": 14,
+    "unrenamed local or template package": 431,
+    "archived GitHub repository": 53,
+    "dead GitHub repository": 11,
+    "release tarball is not supported by the official index": 1746,
+    "duplicate package name": 704,
+    "repository has no readable package.json": 44,
+    "impersonated or reserved official scope": 44,
+    "no default branch commit": 101,
+    "not hosted on GitHub and not on npm": 1
+  },
+  "sanitized": {
+    "downloadDampened": 244,
+    "starDampened": 12,
+    "farmedAuthors": 10
+  },
+  "discovery": {
+    "githubRepositories": 190,
+    "candidates": 532,
+    "fromGithub": 14,
+    "fromSupplement": 468,
+    "exactDatesRecovered": 94,
+    "failedRegistryLookups": 0
+  },
+  "catalogUpdated": "2027-01-01",
+  "npmLookups": {
+    "ok": 540,
+    "http 429": 1492,
+    "snapshot ok": 1486,
+    "snapshot http 403": 4,
+    "snapshot network": 2,
+    "time budget reached": true
+  },
+  "yearlyLookups": {
+    "ok": 214,
+    "time budget reached": true
+  },
+  "weeklyLookups": {
+    "ok": 105,
+    "time budget reached": true
+  },
+  "weeklyEntries": 7833,
+  "growthEntries": 7613,
+  "recentEntries": 3183
+}
